@@ -1,4 +1,19 @@
 {
   "_note": "Ret seriestatus her, hvis Hardcover/datoreglen tager fejl. Nøgle = serienavn som på Hardcover, værdi = complete | ongoing | standalone. Køres af series_status.py build.",
-  "The Kingkiller Chronicle": "ongoing"
+  "The Kingkiller Chronicle": "ongoing",
+  "Made": "ongoing",
+  "Wraith Kings": "ongoing",
+  "London Celebrities": "ongoing",
+  "Material World": "ongoing",
+  "Ravenhood Legacy": "ongoing",
+  "River Styx Heathens": "ongoing",
+  "Pacific Shores": "ongoing",
+  "Second Chance": "complete",
+  "Paradise": "complete",
+  "Transcendence": "complete",
+  "Bennett Sisters": "complete",
+  "Moose Springs, Alaska": "complete",
+  "Love Unscripted": "complete",
+  "The Relationship Quo": "complete",
+  "Next Life": "complete"
 }
