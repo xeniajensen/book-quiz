@@ -72,7 +72,7 @@ if os.path.exists('.teasers.json'):
 slim = [{"i": b["id"], "t": b["title"], "a": b["author"], "s": b["source"], "av": b["avail"],
          "r": round(b["rating"], 2) if b["rating"] else None, "hrs": b["hrs"], "p": b.get("pages"),
          "sp": b["spice"], "se": b["series"], "sn": b["snum"], "d": b["dateAdded"], "lb": b["libby"],
-         "rd": b["readers"], "tg": b["tags"], "sl": b["slug"], "tz": TEASERS.get(str(b["id"]), ""), "al": b.get("alts")} for b in data]
+         "rd": b["readers"], "tg": b["tags"], "sl": b["slug"], "tz": TEASERS.get(str(b["id"]), ""), "al": b.get("alts"), "ss": b.get("ss")} for b in data]
 PAYLOAD = json.dumps({"books": slim, "recent": RECENT, "baked": BAKED, "bakedOpp": BAKED_OPP, "cont": CONT, "worker": WORKER, "list": ALL_TBR_LIST, "upnext": UP_NEXT_LIST, "budget": BUDGET, "built": datetime.date.today().isoformat()}, ensure_ascii=False)
 
 HTML = r'''<!DOCTYPE html><html lang="da"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -120,6 +120,9 @@ a{color:inherit}
 .why{font-size:14px;color:var(--ink);line-height:1.5}
 .rsn{font-size:12.5px;color:var(--ink2);line-height:1.45;margin-top:6px}
 .snote{font-size:12.5px;color:var(--ink2);margin-top:6px}
+.ss{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+.ss-standalone{background:#efebe4;color:#5c5348}.ss-complete{background:#e3f1e4;color:#1f6a37}.ss-ongoing{background:#fdeccc;color:#8a5208}
+.ss.guess{background:transparent;border-color:currentColor;border-style:dashed}
 .rsn::before{content:"Hvorfor nu: ";font-weight:600}
 .hero .rsn{font-size:13px}
 .upnextwrap .why{display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
@@ -218,6 +221,7 @@ input[type=range]{width:200px;accent-color:var(--ink)}
   <details class="more" id="moreBox"><summary>Flere filtre</summary>
     <div class="grp"><h3>Adgang</h3><div class="row2" id="fSrc" role="group" aria-label="Kilde"></div><div class="hint">Vælg en eller flere kilder. "Gratis" = ejet, Mofibo Unlimited eller Libby.</div></div>
     <div class="grp"><h3>Længde</h3><div class="row2"><label for="fHours">Max timer: <b id="fhVal">alle</b></label><input type="range" id="fHours" min="4" max="30" step="1" value="30"></div><div class="hint" id="fitHint"></div></div>
+    <div class="grp"><h3>Serie</h3><div class="row2" id="fSer" role="group" aria-label="Seriestatus"></div><div class="hint">Færdig = hele serien er udkommet. Igangværende = flere bind på vej. Stiplet mærke = vurderet ud fra udgivelsesdatoer, fordi Hardcover ikke har status.</div></div>
     <div class="grp"><h3>Bedømmelse</h3><div class="row2" id="fRate" role="group" aria-label="Min. bedømmelse"></div></div>
     <div class="grp"><h3>Spice</h3><div class="row2" id="fSpice" role="group" aria-label="Min. spice"></div></div>
     <div class="grp"><h3>Stemning &amp; årstid</h3><div class="row2" id="fMood" role="group" aria-label="Stemning og årstid"></div><div class="hint">Bygget på tags (efterår, hyggelig, uhyggelig, jul m.m.).</div></div>
@@ -311,7 +315,7 @@ const SRCS=['Mofibo','BookBeat','Spotify','Libby','Ejet','Ingen'];
 let SRCSEL=new Set(SRCS);
 try{const sv=JSON.parse(localStorage.getItem('un_src')||'null');if(Array.isArray(sv)){const f=sv.filter(x=>SRCS.includes(x));if(f.length)SRCSEL=new Set(f);}}catch(e){}
 const srcOK=b=>SRCSEL.has(srcGroup(b));
-const F={now:false,free:false,fit:false,deep:false,series:false,rate:0,spice:0,mood:'',maxh:30,sort:'useit',txt:''};
+const F={now:false,free:false,fit:false,deep:false,series:false,ser:'',rate:0,spice:0,mood:'',maxh:30,sort:'useit',txt:''};
 const fmt=n=>String(Math.round(n*10)/10).replace('.',',');
 function remFor(k){const o=k==='BookBeat'?BUD.bb:(k==='Spotify'?BUD.sp:null);if(!o)return null;const rem=Math.max(0,(o.limit||0)-(o.used||0));const dd=Number.isFinite(+o.daysLeft)&&+o.daysLeft>=0?Math.max(1,+o.daysLeft):30;const reachable=Math.min(rem,(+BUD.dailyCapacity>0?+BUD.dailyCapacity:2.0)*dd);return Math.round(reachable*10)/10;}  // timer hun reelt NAAR foer fornyelse
 // Passer i mine timer: BookBeat/Spotify-bøger må ikke være længere end timerne tilbage på netop den kilde.
@@ -459,7 +463,8 @@ const PICKS=[
  {k:'quick',lb:'Kort lytning',pool:()=>DATA.filter(b=>b.hrs&&b.hrs<=9&&startable(b)),why:b=>`Kun ${fmt(b.hrs)} timer${whenTxt(b)}. Nem at gennemføre.`},
  {k:'wreck',lb:'Knus mig',pool:()=>DATA.filter(b=>startable(b)&&(has(b,'sad','tearjerking','heartbreaking','death / grief','grief')||(has(b,'angst')&&has(b,'emotional')))),why:b=>`Følelsesladet og lidt ødelæggende, til når du vil mærke noget.`},
  {k:'cozy',lb:'Hyggeaften',pool:()=>DATA.filter(b=>startable(b)&&has(b,'cute','lighthearted','funny','cozy','heartwarming','feel-good','small town','wholesome')&&!has(b,'dark','depress','sad','tense','horror','grief','suicide','self harm','abuse','mental illness','challenging','disturbing','violence','war','death','angst')),why:b=>`Let og trøstende${whenTxt(b)}. Skænk noget at drikke og slap af.`},
- {k:'series',lb:'Start en serie',pool:()=>DATA.filter(b=>b.sn===1),why:b=>`${b.se} #1: begynd på en ny serie.`},
+ {k:'binge',lb:'Hele serien er ude',note:'ingen ventetid på næste bind',pool:()=>DATA.filter(b=>b.sn===1&&b.ss&&b.ss.st==='complete'&&b.ss.n>=2&&startable(b)),why:b=>`${b.se} er færdig med ${b.ss.n} bind, så du kan læse den i ét stræk uden cliffhanger-ventetid.`},
+ {k:'series',lb:'Start en serie',pool:()=>DATA.filter(b=>b.sn===1),why:b=>`${b.se} #1: begynd på en ny serie.${b.ss&&b.ss.st==='ongoing'?` Bemærk: serien er ikke færdig endnu (${b.ss.n} bind ude${b.ss.next?', næste '+b.ss.next.slice(0,7):''}).`:(b.ss&&b.ss.st==='complete'?` Hele serien er ude (${b.ss.n} bind).`:'')}`},
  {k:'cont',lb:'Fortsæt en serie',pool:()=>DATA.filter(b=>CONT[b.i]),why:b=>{const c=CONT[b.i];const lead=(c.er!=null)?`Du gav “${c.et}” ${c.er}★`:`Du har læst “${c.et}”`;return `${lead}. Tag ${b.se||'serien'} op igen (#${c.pos}).`;}},
  {k:'deep',lb:'Deep cut',note:'vægtet mod mindre kendte',pool:()=>DATA.filter(b=>b.r&&b.r>=4.0&&b.rd!=null&&b.rd<4000&&startable(b)),why:b=>`Kun ${b.rd?b.rd.toLocaleString('da-DK'):'få'} læsere, men ${b.r} i rating: en skjult perle.`},
  {k:'backlog',lb:'Længst på din TBR',pool:()=>DATA.filter(b=>b.d&&startable(b)&&reach(b)).sort((a,b)=>a.d.localeCompare(b.d)).slice(0,30),why:b=>`Været på din liste siden ${b.d}. Måske er tiden kommet.`},
@@ -493,7 +498,11 @@ function cover(b,cls){const u=COV[b.i];
   const pc=cls==='rcov'?'rcov rph':(cls==='hcov'?'ph hph':'ph');
   return `<div class="${pc}" style="background:hsl(${h} 38% 86%)">${cls==='rcov'?'':(t.length>38?t.slice(0,36)+'…':t)}</div>`;}
 const readBtn=b=>`<button type="button" class="btn readbtn" data-id="${b.i}">Læs nu</button><button type="button" class="btn ghost snzbtn" data-id="${b.i}" title="Skjul i 30 dage">Ikke nu</button>`;
-function metaLine(b){return `${b.r!=null?`<span class="star">★ ${b.r.toFixed(2).replace('.',',')}</span>`:''}${stHTML(b)}${b.hrs?`<span>${hrsTxt(b)}</span>`:''}${srcTxt(b)?`<span>${srcTxt(b)}</span>`:''}${b.sp?`<span>🌶 ${b.sp}</span>`:''}`;}
+const SSL={standalone:'Standalone',complete:'Færdig serie',ongoing:'Igangværende serie'};
+const SSI={standalone:'◆',complete:'✓',ongoing:'⏳'};
+function ssTitle(x){if(!x)return '';if(x.st==='standalone')return 'Enkeltstående bog';let t=x.st==='complete'?`Hele serien er ude: ${x.n} bind`:`${x.n} bind ude indtil videre`;if(x.up)t+=`, ${x.up} på vej`;if(x.next)t+=` (næste ${x.next.slice(0,10)})`;if(!x.sure)t+='. Vurderet ud fra udgivelsesdatoer';return t+'.';}
+const ssHTML=b=>{const x=b.ss;if(!x)return '';const n=x.st!=='standalone'&&x.n?` · ${x.n} bind`:'';return `<span class="ss ss-${x.st}${x.sure?'':' guess'}" title="${ssTitle(x)}">${SSI[x.st]} ${SSL[x.st]}${x.sure?'':'?'}${n}</span>`;};
+function metaLine(b){return `${ssHTML(b)}${b.r!=null?`<span class="star">★ ${b.r.toFixed(2).replace('.',',')}</span>`:''}${stHTML(b)}${b.hrs?`<span>${hrsTxt(b)}</span>`:''}${srcTxt(b)?`<span>${srcTxt(b)}</span>`:''}${b.sp?`<span>🌶 ${b.sp}</span>`:''}`;}
 const escT=t=>String(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
 function card(label,b,why,cyc,ai,note,rsn){return `<div class="card">${cover(b,'cov')}<div class="body">
   <div class="lblrow"><span class="lbl">${label}${note?` <span class="note">· ${note}</span>`:''}</span></div>
@@ -720,6 +729,7 @@ function buildGroups(){
  const r=document.getElementById('fRate'),s=document.getElementById('fSpice'),so=document.getElementById('fSort');
  r.innerHTML='';[[0,'Alle'],[3.75,'★ 3,75+'],[4,'★ 4+'],[4.25,'★ 4,25+']].forEach(([v,l])=>{const b=mkTg(l,F.rate===v,()=>{F.rate=v;update();});b.dataset.v=v;r.appendChild(b);});
  s.innerHTML='';[[0,'Alle'],[1,'1+'],[2,'2+'],[3,'3+'],[4,'4+']].forEach(([v,l])=>{const b=mkTg(l,F.spice===v,()=>{F.spice=v;update();});b.dataset.v=v;s.appendChild(b);});
+ const se=document.getElementById('fSer');se.innerHTML='';[['','Alle'],['standalone','Standalone'],['complete','Færdige serier'],['ongoing','Igangværende serier']].forEach(([v,l])=>{const b=mkTg(l,F.ser===v,()=>{F.ser=v;update();});b.dataset.v=v;se.appendChild(b);});
  const md=document.getElementById('fMood');md.innerHTML='';MOODS.forEach(([v,l])=>{const b=mkTg(l,F.mood===v,()=>{F.mood=v;update();});b.dataset.v=v;md.appendChild(b);});
  so.innerHTML=SORTS.map(([k,l])=>`<label><input type="radio" name="fs" value="${k}"${F.sort===k?' checked':''}> ${l}</label>`).join('');
  so.querySelectorAll('input').forEach(i=>i.onchange=()=>{F.sort=i.value;update();});
@@ -727,6 +737,7 @@ function buildGroups(){
 function syncUI(){
  const set=(id,v)=>document.getElementById(id).setAttribute('aria-pressed',v?'true':'false');
  set('qNow',F.now);set('qFree',F.free);set('qFit',F.fit);set('qDeep',F.deep);set('qSeries',F.series);
+ document.querySelectorAll('#fSer .tg').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.v===F.ser)?'true':'false'));
  document.querySelectorAll('#fRate .tg').forEach(b=>b.setAttribute('aria-pressed',(+b.dataset.v===F.rate)?'true':'false'));
  document.querySelectorAll('#fSpice .tg').forEach(b=>b.setAttribute('aria-pressed',(+b.dataset.v===F.spice)?'true':'false'));
  document.querySelectorAll('#fMood .tg').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.v===F.mood)?'true':'false'));
@@ -737,7 +748,7 @@ function syncUI(){
  document.getElementById('fhVal').textContent=F.fit?'låst til dit budget':(F.maxh>=30?'alle':('≤ '+F.maxh+' t'));
  document.getElementById('fitHint').textContent=F.fit?`Låst, mens "Passer i mine timer" er slået til: BookBeat ${r1!=null?fmt(r1):'–'} t, Spotify ${r2!=null?fmt(r2):'–'} t. Ejede bøger og Libby er ikke begrænset.`:'';
 }
-function resetAll(){Object.assign(F,{now:false,free:false,fit:false,deep:false,series:false,rate:0,spice:0,mood:'',maxh:30,txt:''});document.getElementById('fText').value='';document.getElementById('fHours').value=30;SRCSEL=new Set(SRCS);try{localStorage.removeItem('un_src');}catch(e){}renderSrcFilter();renderPicks();renderNext();update();}
+function resetAll(){Object.assign(F,{now:false,free:false,fit:false,deep:false,series:false,ser:'',rate:0,spice:0,mood:'',maxh:30,txt:''});document.getElementById('fText').value='';document.getElementById('fHours').value=30;SRCSEL=new Set(SRCS);try{localStorage.removeItem('un_src');}catch(e){}renderSrcFilter();renderPicks();renderNext();update();}
 function update(){
  F.txt=fText.value.trim().toLowerCase(); F.maxh=+fHours.value;
  let rows=DATA.filter(b=>{
@@ -750,6 +761,7 @@ function update(){
    if(F.mood&&!has(b,F.mood))return false;
    if(F.deep&&(b.rd==null||b.rd>=8000))return false;
    if(F.series&&b.sn!==1)return false;
+   if(F.ser&&(!b.ss||b.ss.st!==F.ser))return false;
    if(F.txt){const hay=(b.t+' '+b.a+' '+(b.tg||'')+' '+(b.se||'')).toLowerCase();if(!hay.includes(F.txt))return false;}
    if(!F.txt&&!startable(b))return false;
    return true;});
@@ -767,6 +779,7 @@ function update(){
  if(!F.fit&&F.maxh<30)act.push(['Max '+F.maxh+' t',()=>{fHours.value=30;update();}]);
  if(F.deep)act.push(['Deep cuts',()=>{F.deep=false;update();}]);
  if(F.series)act.push(['Serie-starter',()=>{F.series=false;update();}]);
+ if(F.ser)act.push([SSL[F.ser],()=>{F.ser='';update();}]);
  if(F.rate>0)act.push(['★ '+String(F.rate).replace('.',',')+'+',()=>{F.rate=0;update();}]);
  if(F.spice>0)act.push(['Spice '+F.spice+'+',()=>{F.spice=0;update();}]);
  if(F.txt)act.push(['“'+F.txt+'”',()=>{fText.value='';update();}]);
@@ -781,7 +794,7 @@ function update(){
  rows.slice(0,80).forEach((b,n)=>{const d=document.createElement('div');d.className='row';
    d.innerHTML=`<div class="rrank">${n+1}</div>${cover(b,'rcov')}<div class="rmid"><div class="ti">${link(b)} <span class="ra">· ${b.a}</span></div>
      <div class="tagline">${(b.tg||'').split(',').slice(0,6).map(s=>s.trim()).filter(Boolean).join(' · ')}</div></div>
-     <div class="rmeta">${stHTML(b)}<span>${[b.r!=null?'★ '+b.r.toFixed(2).replace('.',','):'',hrsTxt(b),srcTxt(b)].filter(Boolean).join(' · ')}</span></div>`;res.appendChild(d);});
+     <div class="rmeta">${ssHTML(b)}${stHTML(b)}<span>${[b.r!=null?'★ '+b.r.toFixed(2).replace('.',','):'',hrsTxt(b),srcTxt(b)].filter(Boolean).join(' · ')}</span></div>`;res.appendChild(d);});
  if(rows.length>80)res.insertAdjacentHTML('beforeend',`<div class="rowcount">…og ${rows.length-80} flere. Indsnævr med filtrene.</div>`);
 }
 function wire(){

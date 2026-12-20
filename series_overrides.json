@@ -1,0 +1,4 @@
+{
+  "_note": "Ret seriestatus her, hvis Hardcover/datoreglen tager fejl. Nøgle = serienavn som på Hardcover, værdi = complete | ongoing | standalone. Køres af series_status.py build.",
+  "The Kingkiller Chronicle": "ongoing"
+}
