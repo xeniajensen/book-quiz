@@ -48,16 +48,25 @@ def series_info(s, today):
         if p is None or p != int(p) or p < 1: continue
         pos[int(p)].append(bs['book'])
     released, upcoming, nxt = [], [], None
-    last = None
+    last, undated = None, []
     for p, bl in sorted(pos.items()):
         dates = sorted(b['release_date'] for b in bl if b['release_date'] and b['release_date'] > '1900')
         pop = sum(b['users_count'] or 0 for b in bl)
         d0 = dates[0] if dates else None
         if d0 and d0 > today:
             upcoming.append(p); nxt = nxt or d0
-        elif d0 or pop > 0:
+        elif d0:
             released.append(p)
-            if d0 and (last is None or d0 > last): last = d0
+            if last is None or d0 > last: last = d0
+        elif pop > 0:
+            undated.append(p)
+    # Bind uden dato: et senere bind end det nyeste daterede i en ny serie (seneste udgivelse < 2 år)
+    # er som regel annonceret men ikke udkommet (fx Daggermouth #2 "Python").
+    cut = (datetime.date.fromisoformat(today) - datetime.timedelta(days=730)).isoformat()
+    maxrel = max(released, default=0)
+    for p in undated:
+        if p > maxrel and last and last >= cut: upcoming.append(p)
+        else: released.append(p)
     return {'n': len(released), 'up': len(upcoming), 'next': nxt, 'last': last}
 
 def classify(s, today, ovr):
