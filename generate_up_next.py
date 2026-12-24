@@ -2,8 +2,9 @@
 # Builds up_next.html — "what to read next" recommender over the TBR.
 # Data: .rec_full.json (rating, source, avail, spice, series, tags, pages, slug, readers)
 #       .ae.json (audiobook hours), .ml.json (AI vibe + picks, refreshed weekly)
-# Covers are fetched live at page load via the Cloudflare worker (like the quiz).
-import json, os, datetime
+# Covers: links are fetched from Hardcover at build time and baked into the page
+#         (cache: .upnext_covers.json). The worker is only a fallback at page load.
+import json, os, datetime, time, urllib.request
 
 data = json.load(open('.rec_full.json'))
 audio = json.load(open('.ae.json')).get('audio', {})
@@ -69,10 +70,43 @@ if os.path.exists('.teasers.json'):
     try: TEASERS = json.load(open('.teasers.json'))
     except Exception: TEASERS = {}
 
+COVERS_FILE = '.upnext_covers.json'
+def fetch_covers(ids):
+    """{id: cover-url} for alle ids fra Hardcover. Kaster en fejl, hvis et kald bliver ved med at fejle."""
+    tok = open('.hc_token').read().strip()
+    if not tok.lower().startswith('bearer'): tok = 'Bearer ' + tok
+    out = {}
+    for n in range(0, len(ids), 100):
+        q = 'query{books(where:{id:{_in:[%s]}}){id cached_image}}' % ','.join(str(int(i)) for i in ids[n:n + 100])
+        for attempt in range(4):
+            time.sleep(0.7 if not attempt else 3 * attempt)
+            try:
+                req = urllib.request.Request('https://api.hardcover.app/v1/graphql', data=json.dumps({'query': q}).encode(),
+                                             headers={'authorization': tok, 'content-type': 'application/json', 'user-agent': 'books-pipeline'})
+                rows = json.load(urllib.request.urlopen(req, timeout=60))['data']['books']
+                break
+            except Exception:
+                if attempt == 3: raise
+        for r in rows:
+            out[str(r['id'])] = (r.get('cached_image') or {}).get('url') or ''
+    return out
+
+# Fejler Hardcover under bygningen, bruges links fra sidste vellykkede kørsel.
+COVERS = {}
+try: COVERS = json.load(open(COVERS_FILE))
+except Exception: pass
+try:
+    COVERS = fetch_covers([b['id'] for b in data])
+    json.dump(COVERS, open(COVERS_FILE, 'w'))
+except Exception as e:
+    print('covers: Hardcover-hentning fejlede, bruger gemte links:', repr(e))
+_no_cover = [b['title'] for b in data if not COVERS.get(str(b['id']))]
+print(f"covers: {len(data) - len(_no_cover)} af {len(data)} bøger; uden cover: {', '.join(_no_cover[:10]) or 'ingen'}")
+
 slim = [{"i": b["id"], "t": b["title"], "a": b["author"], "s": b["source"], "av": b["avail"],
          "r": round(b["rating"], 2) if b["rating"] else None, "hrs": b["hrs"], "p": b.get("pages"),
          "sp": b["spice"], "se": b["series"], "sn": b["snum"], "d": b["dateAdded"], "lb": b["libby"],
-         "rd": b["readers"], "tg": b["tags"], "sl": b["slug"], "tz": TEASERS.get(str(b["id"]), ""), "al": b.get("alts"), "ss": b.get("ss")} for b in data]
+         "rd": b["readers"], "tg": b["tags"], "sl": b["slug"], "tz": TEASERS.get(str(b["id"]), ""), "al": b.get("alts"), "ss": b.get("ss"), "c": COVERS.get(str(b["id"]), "")} for b in data]
 PAYLOAD = json.dumps({"books": slim, "recent": RECENT, "baked": BAKED, "bakedOpp": BAKED_OPP, "cont": CONT, "worker": WORKER, "list": ALL_TBR_LIST, "upnext": UP_NEXT_LIST, "budget": BUDGET, "built": datetime.date.today().isoformat()}, ensure_ascii=False)
 
 HTML = r'''<!DOCTYPE html><html lang="da"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -235,7 +269,7 @@ input[type=range]{width:200px;accent-color:var(--ink)}
 <div class="foot" id="foot"></div>
 </div>
 <script>
-const P=__DATA__; const DATA=P.books.slice(); let RECENT=P.recent; const BAKED=P.baked; const BAKED_OPP=P.bakedOpp||{picks:[]}; const CONT=P.cont||{}; const COV={};
+const P=__DATA__; const DATA=P.books.slice(); let RECENT=P.recent; const BAKED=P.baked; const BAKED_OPP=P.bakedOpp||{picks:[]}; const CONT=P.cont||{}; const COV=Object.fromEntries(P.books.filter(b=>b.c).map(b=>[b.i,b.c]));
 // ── Live status: skjul bøger der er læst / læses nu / droppet / fjernet fra TBR ──
 const HIDE=new Set(); let LIVE=false; let LIVE_PENDING=true; let HIDDEN_N=0;
 const LS_KEY='upnext_hidden_v1';
@@ -630,9 +664,11 @@ async function wcall(body,{retryIf,tries=3,timeout=12000}={}){
  }
  return null;
 }
+// Cover-links er bagt ind i siden. Workeren spørges kun, hvis bygningen ikke fik dem med (over 10 % mangler).
 async function loadCovers(){
- try{const r=await fetch(P.worker,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'get_list',list_id:P.list})});
-   const d=await r.json();(d.books||[]).forEach(x=>{if(x.cover)COV[x.id]=x.cover;});}catch(e){}
+ if(P.books.filter(b=>!b.c).length<=P.books.length*0.1)return;
+ const d=await wcall({action:'get_list',list_id:P.list},{retryIf:d=>!(d.books&&d.books.length)});
+ ((d&&d.books)||[]).forEach(x=>{if(x.cover)COV[x.id]=x.cover;});
  renderPicks();update();renderHero(window._heroPick||null);renderUpNext(window._upnext);
 }
 async function loadUpNext(){
@@ -802,7 +838,7 @@ function wire(){
  ['fText','fHours'].forEach(id=>{const e=document.getElementById(id);e.addEventListener('input',update);e.addEventListener('change',update);});
 }
 function setSub(){const el=document.getElementById('sub');el.innerHTML=`${DATA.length} bøger · ${DATA.filter(availNow).length} klar nu · bygget ${P.built||'?'}${BUD.fetched?` · timer hentet ${BUD.fetched}`:''}${LIVE?` · live status ok${HIDDEN_N?` (${HIDDEN_N} skjult)`:''}`:(LIVE_PENDING?' · henter live status…':' · live status ikke tilgængelig')}${SNZ_N?` · ${SNZ_N} udsat med “Ikke nu” <button type="button" class="linkbtn" id="unsnz">vis igen</button>`:''}`;const u=document.getElementById('unsnz');if(u)u.onclick=unsnoozeAll;}
-document.getElementById('foot').innerHTML='Deep-cut score = rating + bonus for få læsere, så skjulte perler rykker op over bestsellere. Længde = lydbogstimer. Covers hentes live fra Hardcover. "Din stemning" bygger på dine seneste læsninger, og "Noget helt andet" er det modsatte, så du kan bryde mønsteret. Begge opdateres, når du har læst noget nyt.';
+document.getElementById('foot').innerHTML='Deep-cut score = rating + bonus for få læsere, så skjulte perler rykker op over bestsellere. Længde = lydbogstimer. Covers kommer fra Hardcover og opdateres, når siden bygges. "Din stemning" bygger på dine seneste læsninger, og "Noget helt andet" er det modsatte, så du kan bryde mønsteret. Begge opdateres, når du har læst noget nyt.';
 (async()=>{byId=Object.fromEntries(DATA.map(b=>[b.i,b]));applyLocalHide();for(let i=DATA.length-1;i>=0;i--){if(snoozed(DATA[i].i)){DATA.splice(i,1);SNZ_N++;}}applyEffective();setSub();renderSrcFilter();buildGroups();wire();renderStatus();renderChips();applyML(BAKED.vibe,BAKED.picks);applyOpp(BAKED_OPP.vibe,BAKED_OPP.picks);update();
  // Splash: alt det levende hentes først (ét kald ad gangen, så Hardcover ikke throttler), og siden vises samlet.
  // Live status tager ~8 sek; den ventes der kun på første gang. Ellers bruges sidste kendte status, og den friske kører bagefter.

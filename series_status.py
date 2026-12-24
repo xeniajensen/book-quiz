@@ -64,10 +64,13 @@ def series_info(s, today):
     # er som regel annonceret men ikke udkommet (fx Daggermouth #2 "Python").
     cut = (datetime.date.fromisoformat(today) - datetime.timedelta(days=730)).isoformat()
     maxrel = max(released, default=0)
+    late = []
     for p in undated:
         if p > maxrel and last and last >= cut: upcoming.append(p)
-        else: released.append(p)
-    return {'n': len(released), 'up': len(upcoming), 'next': nxt, 'last': last}
+        else:
+            released.append(p)
+            if p > max(maxrel, 1): late.append(p)
+    return {'n': len(released), 'up': len(upcoming), 'next': nxt, 'last': last, 'late': late}
 
 def classify(s, today, ovr):
     i = series_info(s, today)
@@ -91,6 +94,9 @@ def classify(s, today, ovr):
             sure = False
             if i['last'] and i['last'] >= cut: st, why = 'ongoing', 'recent'
             else: st, why = 'complete', 'old'
+    if st == 'ongoing' and i['late']:   # fx override: udaterede senere bind er annoncerede, ikke udkomne
+        i['n'] -= len(i['late']); i['up'] += len(i['late'])
+    i.pop('late', None)
     return dict(i, name=name, st=st, sure=sure, why=why)
 
 def build():
