@@ -12,7 +12,8 @@ Logik (Hardcovers is_completed er tom for ~90 % af serierne, så datoer bruges s
   4. Navn med Duet/Duology/Trilogy/Quartet og mindst så mange bind -> complete (sikker).
   5. Seneste hovedbind udkom for under RECENT_MONTHS siden -> ongoing (formodet).
   6. Ellers -> complete (formodet).
-  Serie med kun ét hovedbind og intet på vej -> standalone.
+  Serie med kun ét hovedbind og intet på vej -> standalone, men kun hvis det er bind 1.
+  Kender Hardcover kun bind 2 eller højere, mangler der bind i data: så gælder regel 5-6 (formodet), aldrig standalone.
 """
 import json, sys, os, re, datetime, collections
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -70,7 +71,7 @@ def series_info(s, today):
         else:
             released.append(p)
             if p > max(maxrel, 1): late.append(p)
-    return {'n': len(released), 'up': len(upcoming), 'next': nxt, 'last': last, 'late': late}
+    return {'n': len(released), 'up': len(upcoming), 'next': nxt, 'last': last, 'late': late, 'maxpos': max(released, default=0)}
 
 def classify(s, today, ovr):
     i = series_info(s, today)
@@ -87,16 +88,17 @@ def classify(s, today, ovr):
         cut1 = (datetime.date.fromisoformat(today) - datetime.timedelta(days=365)).isoformat()
         if m and i['n'] >= _N[m.group(1)]: st, why = 'complete', 'name'
         elif m: st, why = 'ongoing', 'name'                      # "Trilogy" med kun 1-2 bind ude
-        elif i['n'] <= 1:
+        elif i['n'] <= 1 and i['maxpos'] < 2:
             if i['last'] and i['last'] >= cut1: st, why, sure = 'ongoing', 'new-series', False   # bind 1 udkom inden for et år
             else: st, why = 'standalone', 'single'
         else:
             sure = False
+            if i['n'] <= 1: i['n'] = i['maxpos']   # kun bind N kendt: de tidligere bind må være ude
             if i['last'] and i['last'] >= cut: st, why = 'ongoing', 'recent'
             else: st, why = 'complete', 'old'
     if st == 'ongoing' and i['late']:   # fx override: udaterede senere bind er annoncerede, ikke udkomne
         i['n'] -= len(i['late']); i['up'] += len(i['late'])
-    i.pop('late', None)
+    i.pop('late', None); i.pop('maxpos', None)
     return dict(i, name=name, st=st, sure=sure, why=why)
 
 def build():
